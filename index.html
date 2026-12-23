@@ -170,9 +170,11 @@
 <script>
 const FUND_KEYS=['安聯台灣科技','安聯台灣大壩','統一奔騰','統一黑馬','統一全球新科技','安聯台灣智慧'];
 const ETF_IDS=['00981A','00990A','00982A','00984A','00993A','00991A'];
-const ALL_KEYS=[...FUND_KEYS,...ETF_IDS];
-const COLORS={'安聯台灣科技':'#378ADD','安聯台灣大壩':'#1D9E75','統一奔騰':'#BA7517','統一黑馬':'#D4537E','統一全球新科技':'#6366F1','安聯台灣智慧':'#E85D75','00981A':'#7C3AED','00990A':'#E07B42','00982A':'#2BA5B5','00984A':'#059669','00993A':'#DC2626','00991A':'#84CC16'};
-const LABELS={'00981A':'00981A ETF','00990A':'00990A ETF','00982A':'00982A ETF','00984A':'00984A ETF','00993A':'00993A ETF','00991A':'00991A ETF'};
+const INDEX_KEYS=['加權指數','加權報酬指數'];  // 大盤，預設不顯示
+const ALL_KEYS=[...FUND_KEYS,...ETF_IDS,...INDEX_KEYS];
+const INDEX_DASH={'加權指數':[7,4],'加權報酬指數':[2,3]};
+const COLORS={'安聯台灣科技':'#378ADD','安聯台灣大壩':'#1D9E75','統一奔騰':'#BA7517','統一黑馬':'#D4537E','統一全球新科技':'#6366F1','安聯台灣智慧':'#E85D75','00981A':'#7C3AED','00990A':'#E07B42','00982A':'#2BA5B5','00984A':'#059669','00993A':'#DC2626','00991A':'#84CC16','加權指數':'#2C2C2A','加權報酬指數':'#7A7872'};
+const LABELS={'00981A':'00981A ETF','00990A':'00990A ETF','00982A':'00982A ETF','00984A':'00984A ETF','00993A':'00993A ETF','00991A':'00991A ETF','加權報酬指數':'加權報酬指數（含息）'};
 const FUND_URLS={
   '安聯台灣科技':'https://www.moneydj.com/funddj/ya/yp010000.djhtm?a=ACDD04',
   '安聯台灣大壩':'https://www.moneydj.com/funddj/ya/yp010000.djhtm?a=ACDD01',
@@ -185,7 +187,9 @@ const FUND_URLS={
   '00982A':'https://www.moneydj.com/ETF/X/Basic/Basic0003.xdjhtm?etfid=00982A.TW',
   '00984A':'https://www.moneydj.com/ETF/X/Basic/Basic0003.xdjhtm?etfid=00984A.TW',
   '00993A':'https://www.moneydj.com/ETF/X/Basic/Basic0003.xdjhtm?etfid=00993A.TW',
-  '00991A':'https://www.moneydj.com/ETF/X/Basic/Basic0003.xdjhtm?etfid=00991A.TW'
+  '00991A':'https://www.moneydj.com/ETF/X/Basic/Basic0003.xdjhtm?etfid=00991A.TW',
+  '加權指數':'https://www.twse.com.tw/zh/indices/taiex/mi-5min-hist.html',
+  '加權報酬指數':'https://www.twse.com.tw/zh/indices/taiex/mfi94u.html'
 };
 const PIE_CLR=['#378ADD','#1D9E75','#EF9F27','#D4537E','#9F77DD','#B4B2A9'];
 
@@ -223,6 +227,13 @@ function getSliceDates(keys,period){
   return[...all].sort();
 }
 
+// ── 大盤顯示 ──────────────────────────────────────────────────────
+function valueText(f,v){
+  return INDEX_KEYS.includes(f)
+    ?'指數 '+v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+    :'淨值 '+v.toFixed(2);
+}
+
 // ── 圖表 ──────────────────────────────────────────────────────────
 function buildLineChartCore(canvasId,keys,period,instRef){
   if(keys.length===0){
@@ -235,7 +246,7 @@ function buildLineChartCore(canvasId,keys,period,instRef){
   const datasets=keys.map(f=>({
     label:LABELS[f]||f,
     data:dates.map(d=>{const v=fundData[f]?.[d];if(!v||!baseNav[f])return null;return+((v/baseNav[f])*100).toFixed(2);}),
-    borderColor:COLORS[f],borderWidth:2,pointRadius:0,pointHoverRadius:5,
+    borderColor:COLORS[f],borderWidth:2,borderDash:INDEX_DASH[f]||[],pointRadius:0,pointHoverRadius:5,
     pointHoverBackgroundColor:COLORS[f],fill:false,tension:0.3,spanGaps:true
   }));
   const maxT=period==='1Y'?13:period==='6M'?7:13;
@@ -248,7 +259,7 @@ function buildLineChartCore(canvasId,keys,period,instRef){
           const fk=ALL_KEYS.find(k=>(LABELS[k]||k)===ctx.dataset.label)||ctx.dataset.label;
           const dt=dates[ctx.dataIndex];
           const nav=dt&&fundData[fk]?fundData[fk][dt]:null;
-          const ns=nav?'（淨值 '+nav.toFixed(2)+'）':'';
+          const ns=nav?'（'+valueText(fk,nav)+'）':'';
           return` ${ctx.dataset.label}: ${v>=0?'+':''}${v}%${ns}`;}}}},
       scales:{
         x:{grid:{display:false},border:{color:'#D3D1C7'},ticks:{color:'#888780',font:{size:11},maxTicksLimit:maxT,maxRotation:0}},
@@ -266,7 +277,7 @@ function updateLegendMetrics(legendId,metricsId,keys,dates,baseNav){
     const last=lastDate?fundData[f][lastDate]:null;
     if(!last||!baseNav[f])return'';
     const ret=((last/baseNav[f]-1)*100).toFixed(2);const clr=ret>=0?'#1D9E75':'#E24B4A';
-    return`<span class="legend-item"><span class="legend-line" style="background:${COLORS[f]};"></span><span style="color:#5F5E5A;">${LABELS[f]||f}</span><span style="color:${clr};font-weight:500;">${ret>=0?'+':''}${ret}%</span></span>`;
+    return`<span class="legend-item"><span class="legend-line" style="${INDEX_DASH[f]?`height:0;border-top:2px ${f==='加權指數'?'dashed':'dotted'} ${COLORS[f]}`:`background:${COLORS[f]}`};"></span><span style="color:#5F5E5A;">${LABELS[f]||f}</span><span style="color:${clr};font-weight:500;">${ret>=0?'+':''}${ret}%</span></span>`;
   }).join('');
   document.getElementById(metricsId).style.gridTemplateColumns=`repeat(${colCount},minmax(0,1fr))`;
   document.getElementById(metricsId).innerHTML=keys.map(f=>{
@@ -274,7 +285,7 @@ function updateLegendMetrics(legendId,metricsId,keys,dates,baseNav){
     const last=lastDate?fundData[f][lastDate]:null;
     if(!last||!baseNav[f])return`<div class="metric-card" style="border-left-color:${COLORS[f]};cursor:pointer;" onclick="window.open('${FUND_URLS[f]||''}','_blank')"><div class="metric-label">${LABELS[f]||f}</div><div class="metric-value" style="color:#888;">N/A</div></div>`;
     const ret=(last/baseNav[f]-1)*100;const clr=ret>=0?'#1D9E75':'#E24B4A';
-    return`<div class="metric-card" style="border-left-color:${COLORS[f]};cursor:pointer;" onclick="window.open('${FUND_URLS[f]||''}','_blank')"><div class="metric-label">${LABELS[f]||f}</div><div class="metric-value" style="color:${clr};">${ret>=0?'+':''}${ret.toFixed(1)}%</div><div class="metric-nav">淨值 ${last.toFixed(2)}</div></div>`;
+    return`<div class="metric-card" style="border-left-color:${COLORS[f]};cursor:pointer;" onclick="window.open('${FUND_URLS[f]||''}','_blank')"><div class="metric-label">${LABELS[f]||f}</div><div class="metric-value" style="color:${clr};">${ret>=0?'+':''}${ret.toFixed(1)}%</div><div class="metric-nav">${valueText(f,last)}</div></div>`;
   }).join('');
 }
 
@@ -335,7 +346,8 @@ function renderSelector(){
   if(tab==='holdings'){el.style.display='none';return;}
   el.style.display='flex';
 
-  const pool=tab==='chart'?FUND_KEYS:tab==='etf'?ETF_IDS:ALL_KEYS;
+  const indexPool=INDEX_KEYS.filter(k=>Object.keys(fundData?.[k]||{}).length);  // 有資料才出現
+  const pool=[...(tab==='chart'?FUND_KEYS:tab==='etf'?ETF_IDS:[...FUND_KEYS,...ETF_IDS]),...indexPool];
   const sel=selected[tab];
 
   el.innerHTML=pool.map(f=>{

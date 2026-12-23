@@ -2,6 +2,7 @@
 fetch_nav.py — 每日自動執行
 ・從 MoneyDJ 抓取四檔基金最新淨值（ya/yp010000）
 ・從 MoneyDJ 抓取 00981A ETF 最新淨值（ETF/X/Basic/Basic0003.xdjhtm）
+・從證交所抓取加權指數、加權報酬指數（首次執行自動補齊近一年）
 ・每月抓取一次前十大持股（yp/yp013000），各基金分別記錄資料月份
 ・淨值保留最近一年，超過自動刪除
 """
@@ -16,7 +17,8 @@ from datetime import datetime, timedelta
 # ── 基金設定 ──────────────────────────────────────────────────────
 FUND_KEYS = ['安聯台灣科技', '安聯台灣大壩', '統一奔騰', '統一黑馬', '統一全球新科技', '安聯台灣智慧']
 ETF_KEYS  = ['00981A', '00990A', '00982A', '00984A', '00993A', '00991A']
-ALL_KEYS  = FUND_KEYS + ETF_KEYS
+INDEX_KEYS = ['加權指數', '加權報酬指數']
+ALL_KEYS  = FUND_KEYS + ETF_KEYS + INDEX_KEYS
 NAV_FILE  = 'data/nav.json'
 
 CODES = {
@@ -31,6 +33,12 @@ CODES = {
 NAV_URL      = 'https://www.moneydj.com/funddj/ya/yp010000.djhtm?a={}'
 HOLDINGS_URL = 'https://www.moneydj.com/funddj/yp/yp013000.djhtm?a={}'
 ETF_URL      = 'https://www.moneydj.com/ETF/X/Basic/Basic0003.xdjhtm?etfid={}.TW'
+
+# 證交所大盤指數（一次回傳一整個月）：key → (網址, 數值欄位名稱關鍵字)
+INDEX_SOURCES = {
+    '加權指數':     ('https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST?date={}01&response=json', '收盤指數'),
+    '加權報酬指數': ('https://www.twse.com.tw/rwd/zh/TAIEX/MFI94U?date={}01&response=json', '報酬指數'),
+}
 
 HEADERS = {
     'User-Agent':      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36',
@@ -143,6 +151,58 @@ def parse_etf_nav(etf_id):
                     pass
     return None, None
 
+# ── 大盤指數 ──────────────────────────────────────────────────────
+def fetch_index_month(key, month):
+    """抓取單月大盤指數，month 格式 2026/12，回傳 {日期: 指數}；該月尚無資料時回傳 {}"""
+    url, field = INDEX_SOURCES[key]
+    r = requests.get(url.format(month.replace('/', '')),
+                     headers={'User-Agent': HEADERS['User-Agent']}, timeout=30)
+    r.raise_for_status()
+    body = r.json()
+    if body.get('stat') != 'OK':
+        print(f'    {month} 無資料（{body.get("stat")}）')
+        return {}
+    col = next(i for i, name in enumerate(body['fields']) if field in name)
+    return {roc_to_gregorian(row[0]): round(float(row[col].replace(',', '')), 2)
+            for row in body['data']}
+
+def months_to_fetch(stored):
+    """近一年內完全沒有資料的月份，加上最後一筆資料所在月份至本月"""
+    now = tw_now()
+    y, m = map(int, one_year_ago().split('/')[:2])
+    months = []
+    while (y, m) <= (now.year, now.month):
+        months.append(f'{y}/{m:02d}')
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    have = {d[:7] for d in stored}
+    last = max(have) if have else ''
+    return [mo for mo in months if mo not in have or mo >= last]
+
+def update_indices(data):
+    """更新大盤指數，回傳新增筆數；失敗時保留已存資料，不影響基金與 ETF"""
+    added = 0
+    for key in INDEX_KEYS:
+        stored = data.get(key, {})
+        if today_str() in stored:
+            continue
+        print(f'\n  [{key}]')
+        for month in months_to_fetch(stored):
+            try:
+                rows = fetch_index_month(key, month)
+            except Exception as e:
+                # 由舊到新抓，失敗就停，下次執行會從這個月接續
+                print(f'    指數 ✗  {month} 錯誤: {e}')
+                break
+            finally:
+                time.sleep(3)  # 證交所限制短時間內的請求次數
+            new = {d: v for d, v in rows.items() if d >= one_year_ago() and d not in stored}
+            if new:
+                stored.update(new)
+                data[key] = stored
+                added += len(new)
+                print(f'    指數 ✓  {month} 新增 {len(new)} 筆')
+    return added
+
 # ── 持股解析 ──────────────────────────────────────────────────────
 def parse_holdings(code):
     """
@@ -214,7 +274,13 @@ def main():
     print(f'待更新ETF淨值：{missing_etf if missing_etf else "全部已有"}')
     print(f'持股更新：{"需要" if need_holdings else f"本月({this_month})已更新，略過"}')
 
+    index_added = update_indices(data)
+
     if not missing_nav and not missing_etf and not need_holdings:
+        if index_added:
+            save_nav(trim_old_nav(data))
+            print(f'\n✓ 大盤指數新增 {index_added} 筆，nav.json 儲存完成。')
+            return
         print('所有資料已是最新，略過。')
         return
 
@@ -290,12 +356,13 @@ def main():
         time.sleep(2)
 
     # ── 儲存 ──
-    if not nav_ok and not holdings_ok:
+    if not nav_ok and not holdings_ok and not index_added:
         print('\n警告：無任何資料更新（可能尚未公布）。')
         return
 
     data = trim_old_nav(data)
-    data['last_updated'] = today
+    if nav_ok or holdings_ok:
+        data['last_updated'] = today
 
     if need_holdings and len(holdings_ok) == len(FUND_KEYS):
         data['holdings_updated'] = this_month
@@ -305,6 +372,8 @@ def main():
 
     save_nav(data)
     print(f'\n✓ 淨值更新 {len(nav_ok)} 檔：{", ".join(nav_ok)}')
+    if index_added:
+        print(f'✓ 大盤指數新增 {index_added} 筆')
     if nav_fail:
         print(f'✗ 淨值失敗：{", ".join(nav_fail)}')
     print('nav.json 儲存完成。')
